@@ -86,6 +86,24 @@ def test_a_new_project_is_kept_and_the_yaml_ones_come_along(make_client, tmp_pat
     assert tc.post("/api/projects", json={"name": "x", "colour": "red"}).status_code == 400
 
 
+def test_projects_go_in_the_order_they_are_put(make_client, tmp_path):
+    """1 Dec 2026, Chad: "re-ordering projects, so that i can keep specific
+    ones up top". The ones named go first, in that order; the rest keep
+    theirs after; a name only chats use gets a place too; and it is kept."""
+    tc = make_client(config(tmp_path))
+    tc.post("/api/projects", json={"name": "art"})
+    tc.post("/api/sessions", json={"folder": "campaign"})          # a project only a chat knows
+    assert names(tc) == ["Main", "music", "art"]
+    r = tc.post("/api/projects/order", json={"order": ["campaign", "art"]})
+    assert r.status_code == 200 and r.json()["order"] == ["campaign", "art", "Main", "music"]
+    assert names(tc) == ["campaign", "art", "Main", "music"]
+    kept = json.loads((tmp_path / "symposium-prefs.json").read_text(encoding="utf-8"))
+    assert [p["name"] for p in kept["projects"]] == ["campaign", "art", "Main", "music"], "kept beside the chats"
+    assert make_client(config(tmp_path)).get("/api/config").json()["folders"][0]["name"] == "campaign", "after a restart too"
+    for bad in ({"order": "art"}, {"order": ["art", 3]}, {"order": [" "]}, {}):
+        assert tc.post("/api/projects/order", json=bad).status_code == 400, bad
+
+
 def test_a_yaml_project_renamed_stays_renamed_and_takes_its_chats(make_client, tmp_path):
     tc = make_client(config(tmp_path))
     sid = tc.post("/api/sessions", json={"folder": "music"}).json()["id"]

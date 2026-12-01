@@ -416,7 +416,7 @@ function drawSide() {
         + `<span class="seren-chev" aria-hidden="true"></span>archived (${put.length})</div>`
         + (pileOpen ? put.map(s => sessRow(s, name)).join("") : "")
       : "";
-    return `<div class="folder" data-folder="${esc(name)}"><span class="name" data-fold="${esc(name)}" title="${open ? "fold" : "unfold"}">`
+    return `<div class="folder" data-folder="${esc(name)}"${name ? ` draggable="true"` : ""}><span class="name" data-fold="${esc(name)}" title="${open ? "fold" : "unfold"}${name ? " - or drag it up or down the bar" : ""}">`
          + `${icon(open ? "krater-full" : "krater")}<span>${esc(name || "chats")}</span></span>`
          + (bits ? `<span class="hint">${esc(bits)}</span>` : "")
          + `<button data-new="${esc(name)}" title="new chat in ${esc(name || "chats")}">+</button></div>`
@@ -890,6 +890,66 @@ $("#side").addEventListener("drop", async e => {
   } catch (ex) { alert(ex.message); }
 });
 
+// Drag a project's name up or down the bar to put it there - the line shows
+// where it lands, above or below the project under it (1 Dec 2026, Chad:
+// "keep specific ones up top, and move around the things as needed"). Its own
+// drag, beside a chat's (above): a project dropped on a project is an order,
+// a chat dropped on one is a move.
+let draggingProject = null;
+const projectOrder = () => folderNames().filter(Boolean);
+async function orderProjects(names) {
+  try {
+    await call("POST", "/api/projects/order", { order: names });
+    await reloadConfig(); drawSide();
+    if (tab === "settings") drawSettings();
+  } catch (ex) { alert(ex.message); }
+}
+function moveProject(name, to) {
+  const order = projectOrder().filter(n => n !== name);
+  order.splice(Math.max(0, Math.min(to, order.length)), 0, name);
+  return orderProjects(order);
+}
+const projectTarget = e => {
+  const t = draggingProject && e.target.closest("#side .folder[data-folder]");
+  return t && t.dataset.folder && t.dataset.folder !== draggingProject ? t : null;
+};
+const markOrder = (el, below) => document.querySelectorAll("#side .folder").forEach(f => {
+  f.classList.toggle("order-above", f === el && !below);
+  f.classList.toggle("order-below", f === el && below);
+});
+$("#side").addEventListener("dragstart", e => {
+  const f = e.target.closest(".folder[data-folder]");
+  if (!f || !f.dataset.folder || e.target.closest(".sess")) return;
+  draggingProject = f.dataset.folder;
+  e.dataTransfer.setData("text/x-symposium-project", draggingProject);
+  e.dataTransfer.effectAllowed = "move";
+  f.classList.add("lifted");
+});
+$("#side").addEventListener("dragover", e => {
+  if (!draggingProject) return;
+  const t = projectTarget(e);
+  if (!t) return markOrder(null);
+  e.preventDefault(); e.dataTransfer.dropEffect = "move";
+  const r = t.getBoundingClientRect();
+  markOrder(t, e.clientY > r.top + r.height / 2);
+});
+$("#side").addEventListener("drop", e => {
+  if (!draggingProject) return;
+  const t = projectTarget(e), name = draggingProject;
+  draggingProject = null; markOrder(null);
+  document.querySelectorAll("#side .folder.lifted").forEach(f => f.classList.remove("lifted"));
+  if (!t) return;
+  e.preventDefault();
+  const r = t.getBoundingClientRect(), below = e.clientY > r.top + r.height / 2;
+  const order = projectOrder().filter(n => n !== name);
+  const at = order.indexOf(t.dataset.folder);
+  moveProject(name, below ? at + 1 : at);
+});
+$("#side").addEventListener("dragend", () => {
+  draggingProject = null; markOrder(null);
+  document.querySelectorAll("#side .folder.lifted").forEach(f => f.classList.remove("lifted"));
+});
+
 // Right-click: rename (in place) and delete on a chat, rename on a project.
 function openMenu(x, y, items) {
   const m = $("#menu");
@@ -922,6 +982,10 @@ $("#side").addEventListener("contextmenu", e => {
     // The loose chats are not a project, so there is nothing to call them.
     if (name) {
       items.unshift(["Rename", () => editInPlace(proj.querySelector(".name > span"), t => renameProject(name, t))]);
+      // Where it sits in the bar (1 Dec 2026): as well as dragging its name.
+      const at = projectOrder().indexOf(name), last = projectOrder().length - 1;
+      if (at > 0) items.push(["Move to the top", () => moveProject(name, 0)], ["Move up", () => moveProject(name, at - 1)]);
+      if (at >= 0 && at < last) items.push(["Move down", () => moveProject(name, at + 1)]);
       items.push(["Project settings…", () => { OPEN_PROJECT = name; show("settings"); }],
                  ["Delete project", () => deleteProject(name), "danger"]);
     }

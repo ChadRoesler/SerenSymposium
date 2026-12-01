@@ -72,6 +72,10 @@ aside { background: color-mix(in srgb, var(--surface) 70%, transparent); border-
 /* dragging a chat to another project, or out of them all */
 .sess[draggable=true] { -webkit-user-drag: element; }
 .folder.drop { background: var(--sel); border-radius: 6px; outline: 1px dashed var(--accent); }
+/* A project being dragged up or down the bar, and where it would land (1 Dec 2026). */
+.folder.lifted { opacity: .45; }
+.folder.order-above { box-shadow: inset 0 2px 0 var(--accent); }
+.folder.order-below { box-shadow: inset 0 -2px 0 var(--accent); }
 .loose-drop { display: none; margin-top: 8px; padding: 9px; border: 1px dashed var(--border); border-radius: 8px;
               color: var(--faint); font-size: 12px; text-align: center; }
 #side.dragging .loose-drop { display: block; }

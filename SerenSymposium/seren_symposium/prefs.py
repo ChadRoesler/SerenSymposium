@@ -305,6 +305,24 @@ class Prefs:
         self.apply()
         return preset
 
+    def order_projects(self, order: Any) -> list[str]:
+        """The projects in the order the sidebar shows them (1 Dec 2026, Chad:
+        "keep specific ones up top"): those named, in that order, then any
+        not named, as they were. A name only chats use (a project with no
+        settings yet) gets an entry, so it keeps its place too."""
+        if not isinstance(order, list) or not all(isinstance(n, str) and n.strip() for n in order):
+            raise Invalid("order is a list of project names")
+        names = list(dict.fromkeys(n.strip() for n in order))
+        owned = self._owned()
+        for n in names:
+            if self._find(n) is None:
+                owned.append(FolderPreset(name=_clean_name(n)).model_dump())
+        rank = {n: i for i, n in enumerate(names)}
+        owned.sort(key=lambda p: (0, rank[p["name"]]) if p.get("name") in rank else (1, 0))   # stable: the rest keep theirs
+        self._write()
+        self.apply()
+        return [p["name"] for p in owned]
+
     def remove_project(self, name: str) -> bool:
         p = self._find(name)
         if p is None:

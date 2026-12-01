@@ -2281,6 +2281,17 @@ def create_app(config: Optional[SymposiumConfig] = None) -> FastAPI:
         moved = request.app.state.sessions.rename_folder(name, preset.name) if preset.name != name else 0
         return {**preset.model_dump(), "moved": moved}
 
+    @app.post("/api/projects/order")
+    async def projects_order(request: Request):
+        """{order: [names]} - the projects in the order the sidebar shows them;
+        any not named keep their places after those that are."""
+        body = await _json(request)
+        try:
+            names = prefs.order_projects((body or {}).get("order") if isinstance(body, dict) else None)
+        except BadPref as ex:
+            return JSONResponse({"error": str(ex)}, status_code=400)
+        return {"order": names}
+
     @app.post("/api/projects/remove")
     async def projects_remove(request: Request):
         """{name} - the project goes; its chats stay, out of any project."""

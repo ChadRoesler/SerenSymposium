@@ -134,7 +134,7 @@ def test_symposium_exposes_no_route_that_bypasses_lodestar(client):
                # fetched from the web as an answer's image is, never from a leaf)
                "/api/avatars", "/api/avatars/{name}",
                # -> the prefs file beside the chats
-               "/api/prefs", "/api/projects", "/api/projects/remove", "/api/claude",
+               "/api/prefs", "/api/projects", "/api/projects/remove", "/api/projects/order", "/api/claude",
                # -> Margin, for the preface (seren_symposium.preface): the one page the
                #    room reads to the model as its system prompt. The CLI's own bookmark
                #    hook reads Margin at that door already; this is the same door, and
