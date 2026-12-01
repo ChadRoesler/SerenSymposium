@@ -71,6 +71,10 @@ def _lodestar(seen: list):
                                              "loras": [dict(l, fit="good") for l in body.get("loras") or []], "seconds": 31.5, "notes": [],
                                              "settings": {"steps": 8, "cfg": 1.0, "sampler": "euler", "scheduler": "simple"},
                                              "images": [{"filename": "7_00001_.png", "mime": "image/png", "data": base64.b64encode(PNG).decode()}]})
+        if p == "/api/v1/comfy/catalog/scan":
+            body = json.loads(req.content)
+            return httpx.Response(200, json={"ok": True, "nodes": {"node-a": {"ok": True, "started": True,
+                                                                              "scan": {"running": True, "hash": body.get("hash")}}}})
         if p == "/api/v1/gallery":
             return httpx.Response(200, json={"nodes": [{"node": "node-a", "service": "seren-workbench-x", "days": [{"day": "2026-10-15", "pictures": 2}], "count": 2}], "count": 2})
         if p == "/api/v1/gallery/node-a/2026-10-15":
@@ -97,6 +101,21 @@ def test_the_catalog_is_shaped_for_the_panel():
         "nodes": [{"node": "n", "families": ["sdxl"], "summary": "s"}]})
     assert [m["name"] for m in got["models"]] == ["yes.safetensors", "video.safetensors", "nope.safetensors"], "drawable first, pictures before video"
     assert got["models"][0]["style"] == {"style": "sdxl", "guide": "g"} and got["nodes"][0]["node"] == "n"
+    assert got["nodes"][0]["scan"] == {}
+    scanning = shape_options({"files": {}, "nodes": [{"node": "n", "scan": {"running": True}}]})
+    assert scanning["nodes"][0]["scan"] == {"running": True}, "the panel knows a node is still looking"
+
+
+def test_the_panel_asks_the_image_nodes_to_look_again(make_client):
+    """1 Dec 2026: the ↻ only re-read the node's last scan, so a LoRA added to
+    ComfyUI's folder never showed up. It asks Lodestar for a new scan now."""
+    client = make_client()
+    seen: list = []
+    _wire(client, seen)
+    r = client.post("/api/pictures/rescan", json={})
+    assert r.status_code == 200 and r.json()["nodes"]["node-a"]["started"] is True
+    method, path, _, auth = seen[-1]
+    assert (method, path, auth) == ("POST", "/api/v1/comfy/catalog/scan", "Bearer head-secret")
 
 
 def test_a_translation_is_the_json_in_the_answer_or_the_whole_answer():

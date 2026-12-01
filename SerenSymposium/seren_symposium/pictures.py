@@ -87,7 +87,9 @@ def shape_options(catalog: dict[str, Any]) -> dict[str, Any]:
     models.sort(key=lambda m: (not m["drawable_on"], m["kind"] != "image", m["family"] or "", m["name"]))
     return {"models": models,
             "nodes": [{"node": n.get("node"), "families": n.get("families") or "all", "summary": n.get("summary"),
-                       "profiles": n.get("profiles") or {}} for n in catalog.get("nodes") or []]}
+                       "profiles": n.get("profiles") or {},
+                       # whether it is looking at its models again (the panel's ↻)
+                       "scan": n.get("scan") or {}} for n in catalog.get("nodes") or []]}
 
 
 def parse_translation(text: str) -> dict[str, str]:

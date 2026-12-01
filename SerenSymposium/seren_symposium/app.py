@@ -2357,6 +2357,22 @@ def create_app(config: Optional[SymposiumConfig] = None) -> FastAPI:
     # these is a thin relay with the bearer attached, except draw, which also
     # puts the picture into the chat.
 
+    @app.post("/api/pictures/rescan")
+    async def pictures_rescan(request: Request):
+        """Have every image node look at its models folder again - a model or
+        LoRA put there since shows up (1 Dec 2026: the panel's ↻ only re-read
+        the last scan, and nothing ever asked for a new one). The node scans in
+        the background, hashing only what is new; Lodestar forgets what it
+        kept of each catalog. {hash?: none|loras|all, civitai?: bool}."""
+        body = await _json(request)
+        body = body if isinstance(body, dict) else {}
+        want = {"hash": body.get("hash", "loras"), "civitai": bool(body.get("civitai", True))}
+        try:
+            r = await request.app.state.client.post("/api/v1/comfy/catalog/scan", json=want, timeout=90)
+        except Exception as ex:  # noqa: BLE001
+            return _unreachable(cfg, ex)
+        return r.json() if r.status_code == 200 else _relay(r, r.content)
+
     @app.get("/api/pictures/options")
     async def pictures_options(request: Request, model: str = ""):
         """What can be drawn: the models (how each wants to be prompted),

@@ -135,6 +135,45 @@ def already_serving(url: str, seconds: float = 1.5) -> bool:
         return False
 
 
+def spelling_menus() -> None:
+    """The right-click menu where it helps: in a text box (Edge's spelling
+    suggestions, cut, copy, paste) and over selected text (copy) - nowhere
+    else, as before. pywebview turns WebView2's own menus off unless it is in
+    debug mode (AreDefaultContextMenusEnabled = debug, which would bring the
+    dev tools and the browser's hotkeys too), so the spellchecker underneath
+    had nowhere to offer a word (1 Dec 2026, Chad: "spell check RC - Chad's
+    dumb at spelling"). Its setup is wrapped: it runs as it always did, then
+    the menus come back and ContextMenuRequested cancels each one asked for
+    anywhere but a text box or a selection. Anything amiss here leaves the
+    window as it was."""
+    try:
+        from webview.platforms import edgechromium as edge
+    except Exception:  # noqa: BLE001 - not Windows, no WebView2, another pywebview: nothing to do
+        return
+    if getattr(edge.EdgeChrome, "_seren_spelling", False):
+        return
+    first = edge.EdgeChrome.on_webview_ready
+
+    def ready(self, sender, args):
+        first(self, sender, args)
+        try:
+            if not args.IsSuccess:
+                return
+            core = sender.CoreWebView2
+
+            def asked(_sender, e):
+                target = e.ContextMenuTarget
+                if not (target.IsEditable or target.HasSelection):
+                    e.Handled = True            # no menu: the page's own, or none, as before
+            core.Settings.AreDefaultContextMenusEnabled = True
+            core.ContextMenuRequested += asked
+            self._seren_menu = asked            # kept alive as long as the window is
+        except Exception as ex:  # noqa: BLE001
+            print(f"[symposium] the spelling menu could not be set up: {ex}", file=sys.stderr)
+    edge.EdgeChrome.on_webview_ready = ready
+    edge.EdgeChrome._seren_spelling = True
+
+
 def open_window(cfg, url: str) -> None:
     """A window onto `url`, until it is closed. No pywebview: the browser."""
     try:
@@ -145,6 +184,7 @@ def open_window(cfg, url: str) -> None:
         webbrowser.open(url)
         return
     own_taskbar_button()
+    spelling_menus()
     # text_select: pywebview turns selection off unless asked, and a chat you
     # cannot copy a line out of is not much of a chat.
     # Downloads: pywebview cancels every one unless asked, so a file's save

@@ -3651,7 +3651,37 @@ $("#picture-btn").onclick = () => {
   p.scrollIntoView({ block: "nearest" });
 };
 $("#p-picture").addEventListener("toggle", () => { if ($("#p-picture").open && !PIC_OPTIONS) picLoadOptions(); });
-picEl("reload").onclick = picLoadOptions;
+// ↻: the image nodes look at their models folders again - a model or LoRA
+// put there since shows up (1 Dec 2026: this only re-read the last scan, and
+// nothing ever asked for a new one). The scan runs on the node; the panel
+// asks again every few seconds until every node is done, then draws the list.
+let PIC_RESCAN = null;
+async function picRescan() {
+  if (PIC_RESCAN) return;
+  const btn = picEl("reload");
+  btn.disabled = true;
+  picNote("the image nodes are looking at their models again…", false, true);
+  try {
+    await call("POST", "/api/pictures/rescan", {});
+    const until = Date.now() + 5 * 60 * 1000;
+    PIC_RESCAN = setInterval(async () => {
+      let opts = null;
+      try { opts = await call("GET", "/api/pictures/options"); } catch { /* a node busy scanning may not answer yet */ }
+      const busy = !opts || (opts.nodes || []).some(n => n.scan?.running);
+      if (busy && Date.now() < until) return;
+      clearInterval(PIC_RESCAN); PIC_RESCAN = null; btn.disabled = false;
+      await picLoadOptions();
+      const errs = (opts?.nodes || []).filter(n => n.scan?.error).map(n => `${n.node}: ${n.scan.error}`);
+      if (errs.length) picNote(`looked again, but: ${errs.join("; ")}`, true);
+      else if (busy) picNote("still looking after five minutes - this list may not have everything yet", true);
+    }, 3000);
+  } catch (ex) {
+    btn.disabled = false;
+    picNote(ex.body?.error || ex.message, true);
+  }
+}
+picEl("reload").onclick = picRescan;
+picEl("reload").title = "look at the image nodes' models again: a model or LoRA added since shows up";
 picEl("model").onchange = async () => { PIC.model = picEl("model").value; picMine(); await picModelChanged(); };
 picEl("size").onchange = () => { PIC.size = picEl("size").value; picMine(); };
 picEl("size").value = PIC.size || "";

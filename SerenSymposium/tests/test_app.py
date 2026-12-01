@@ -117,6 +117,7 @@ def test_symposium_exposes_no_route_that_bypasses_lodestar(client):
                "/api/sessions/{sid}/steps/{tool_id}",     # a tool call in full, from the CLI's transcript
                "/api/claude/models",                      # the carabiner's model list (its own verb, run here)
                "/api/sessions/{sid}/background/{task_id}",  # a running task: the transcript and its output file
+               "/api/pictures/rescan",                    # -> Lodestar: the image nodes look at their models again
                "/api/sessions/{sid}/files", "/api/sessions/{sid}/files/{name}",
                # what made a picture drawn here: read from the chat's own file
                "/api/sessions/{sid}/files/{name}/settings",
