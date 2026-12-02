@@ -416,9 +416,9 @@ function drawSide() {
         + `<span class="seren-chev" aria-hidden="true"></span>archived (${put.length})</div>`
         + (pileOpen ? put.map(s => sessRow(s, name)).join("") : "")
       : "";
-    return `<div class="folder" data-folder="${esc(name)}"${name ? ` draggable="true"` : ""}><span class="name" data-fold="${esc(name)}" title="${open ? "fold" : "unfold"}${name ? " - or drag it up or down the bar" : ""}">`
+    return `<div class="folder" data-folder="${esc(name)}"${name ? ` draggable="true"` : ""}><span class="name" data-fold="${esc(name)}" title="${esc(name || "chats")} - ${open ? "fold" : "unfold"}${name ? ", or drag it up or down the bar" : ""}">`
          + `${icon(open ? "krater-full" : "krater")}<span>${esc(name || "chats")}</span></span>`
-         + (bits ? `<span class="hint">${esc(bits)}</span>` : "")
+         + (bits ? `<span class="hint" title="${esc(bits)}">${esc(bits)}</span>` : "")
          + `<button data-new="${esc(name)}" title="new chat in ${esc(name || "chats")}">+</button></div>`
          + (open ? (rows.join("") || (put.length ? "" : `<div class="sess empty">nothing yet</div>`)) + pile : "");
   }).join("") + `<div class="loose-drop" data-folder="">drop here to take it out of its project</div>`;
@@ -1098,7 +1098,7 @@ function drawLog() {
   $("#titlebar").hidden = false;
   drawTitlebar();
   $("#log").innerHTML = "";
-  drawFiles();
+  drawFiles(); drawLinks();
   if (!current) {
     const v = voiceOfChat() === "claude" ? voiceName("claude") : "a local model";
     $("#log").innerHTML = `<div class="blank">New chat in <b>${esc(folder || "chats")}</b>, answered by ${esc(v)}.<br>`
@@ -2480,10 +2480,22 @@ function setRenaming(on) {
   if (on) { $("#title").focus(); $("#title").select(); }
 }
 $("#rename").onclick = async () => {
+  if (!current) return;
   if ($("#title").readOnly) return setRenaming(true);
   await patch({ title: $("#title").value.trim() }); setRenaming(false);
 };
+// A chat not made yet is named right in the box: typed, it goes with the
+// first message (1 Dec 2026, Chad: "you cannot name the chat from the name
+// box until the chat starts"). A made one: a click on its name starts the
+// rename, as Edit Name does.
+$("#title").addEventListener("input", () => { if (!current) DRAFT.title = $("#title").value.trim(); });
+$("#title").addEventListener("click", () => { if (current && $("#title").readOnly) setRenaming(true); });
 $("#title").addEventListener("keydown", e => {
+  if (!current) {
+    if (e.key === "Enter") { e.preventDefault(); $("#input").focus(); }
+    if (e.key === "Escape") { $("#title").value = DRAFT.title = ""; $("#input").focus(); }
+    return;
+  }
   if (e.key === "Enter") { e.preventDefault(); $("#rename").click(); }
   if (e.key === "Escape") { $("#title").value = current.title; setRenaming(false); }
 });
@@ -2494,8 +2506,11 @@ $("#title").addEventListener("keydown", e => {
 function drawTitlebar() {
   const fresh = !current;
   for (const id of ["#rename", "#chat-more"]) $(id).hidden = fresh;
-  if (fresh) { setRenaming(false); $("#title").value = DRAFT.title || ""; $("#title").placeholder = "new chat"; }
-  else $("#title").placeholder = "untitled";
+  if (fresh) {
+    $("#title").readOnly = false;                    // typed straight in: no chat to rename yet
+    if (document.activeElement !== $("#title")) $("#title").value = DRAFT.title || "";
+    $("#title").placeholder = "name this chat (optional)";
+  } else $("#title").placeholder = "untitled";
   const where = current ? current.folder : folder, preset = presetFor(where);
   const model = (current ? current.settings?.model_override : DRAFT.settings.model_override) || preset.model || "";
   const chip = $("#chat-project");
@@ -2524,45 +2539,64 @@ $("#chat-more").onclick = e => {
 // ── Files panel: everything this chat carried, newest first ─────────────
 // Screen-share frames live in their own panel; a box brings them in here too.
 
-const FILES = Object.assign({ view: "list", screens: false }, local("symposium.files", {}));
-const keepFiles = () => keep("symposium.files", { view: FILES.view, screens: FILES.screens });
+const FILES = Object.assign({ view: "list", screens: false, kind: "pictures" }, local("symposium.files", {}));
+const keepFiles = () => keep("symposium.files", { view: FILES.view, screens: FILES.screens, kind: FILES.kind });
 
 function drawFiles() {
   drawShots();
   const all = [];
-  (current?.messages || []).forEach(m => (m.files || []).forEach(f => all.push({ f, m })));
+  (current?.messages || []).forEach((m, i) => (m.files || []).forEach(f => all.push({ f, m, i })));
   all.reverse();
-  const shown = all.filter(({ f }) => FILES.screens || !isScreen(f));
+  // Pictures one side, every other file the other (1 Dec 2026, Chad: "files
+  // don't actually mean files, it means images only" - a yaml sat among the
+  // pictures as a grey tile nobody saw).
+  const pictures = all.filter(({ f }) => isImage(f.type) && (FILES.screens || !isScreen(f)));
+  const others = all.filter(({ f }) => !isImage(f.type));
+  const shown = FILES.kind === "files" ? others : pictures;
   const q = $("#files-q").value.trim().toLowerCase();
   const hits = q ? shown.filter(({ f, m }) => `${f.orig || f.name} ${whoName(m)} ${f.source || ""}`.toLowerCase().includes(q)) : shown;
-  $("#files-count").textContent = shown.length || "";
+  $("#files-count").textContent = (pictures.length + others.length) || "";
+  $("#files-n-pictures").textContent = pictures.length || "";
+  $("#files-n-files").textContent = others.length || "";
+  document.querySelectorAll("#files-kind [data-kind]").forEach(b => b.classList.toggle("on", b.dataset.kind === FILES.kind));
   $("#files").className = `files ${FILES.view}`;
   document.querySelectorAll("#files-view [data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === FILES.view));
   $("#files-screens").checked = FILES.screens;
+  $(".files-screens").hidden = FILES.kind === "files";
+  $("#files-q").placeholder = FILES.kind === "files" ? "search this chat's files" : "search this chat's pictures";
   if (!current || !hits.length) {
     $("#files").innerHTML = `<p class="muted">${!current ? "Open a chat to see its files."
-      : q && shown.length ? "Nothing matches." : "Nothing attached in this chat yet."}</p>`;
+      : q && shown.length ? "Nothing matches."
+      : FILES.kind === "files" ? "No files in this chat yet - only pictures, if anything." : "No pictures in this chat yet."}</p>`;
     return;
   }
   const sep = (CFG.sessions_dir || "").includes("\\") ? "\\" : "/";
-  $("#files").innerHTML = hits.map(({ f, m }) => {
+  $("#files").innerHTML = hits.map(({ f, m, i }) => {
     const url = fileUrl(current.id, f.name), path = `${CFG.sessions_dir}${sep}${current.id}.files${sep}${f.name}`;
     const label = isScreen(f) ? `screen · ${f.source || "shared"}` : (f.orig || f.name);
     const thumb = isImage(f.type) ? `<img class="thumb" src="${esc(url)}" alt="" loading="lazy">` : `<span class="thumb">${icon("file")}</span>`;
+    // ↩: to the message it came with (1 Dec 2026).
+    const back = `<button type="button" class="ghost file-back" data-goto="${i}" title="go to the message it came with">↩</button>`;
     if (FILES.view === "grid") {
-      return `<a class="tile" href="${esc(url)}" target="_blank" rel="noopener" data-image="${isImage(f.type) ? 1 : ""}"`
-           + ` title="${esc(label)} · ${esc(whoName(m))} · ${esc(when(m.at))} · ${size(f.size || 0)}">${thumb}<span>${esc(label)}</span></a>`;
+      return `<div class="tile-wrap"><a class="tile" href="${esc(url)}" target="_blank" rel="noopener" data-image="${isImage(f.type) ? 1 : ""}"`
+           + ` title="${esc(label)} · ${esc(whoName(m))} · ${esc(when(m.at))} · ${size(f.size || 0)}">${thumb}<span>${esc(label)}</span></a>${back}</div>`;
     }
-    return `<a class="file" href="${esc(url)}" target="_blank" rel="noopener" data-image="${isImage(f.type) ? 1 : ""}">`
+    return `<div class="file file-row"><a class="file-go" href="${esc(url)}" target="_blank" rel="noopener" data-image="${isImage(f.type) ? 1 : ""}">`
          + `<span><div class="by${m.role === "user" && !m.source ? " me" : ""}">${esc(whoName(m))}:</div>`
          + `<div class="path" title="${esc(path)}">${esc(label)}</div>`
-         + `<div class="when">${esc(when(m.at))} · ${size(f.size || 0)}</div></span>${thumb}</a>`;
+         + `<div class="when">${esc(when(m.at))} · ${size(f.size || 0)}</div></span>${thumb}</a>${back}</div>`;
   }).join("");
 }
 
 $("#files").addEventListener("click", e => {
-  const a = e.target.closest(".file, .tile");
+  const back = e.target.closest("[data-goto]");
+  if (back && current) { e.preventDefault(); return openAt(current.id, Number(back.dataset.goto)); }
+  const a = e.target.closest(".file-go, .tile");
   if (a && a.dataset.image) { e.preventDefault(); lightbox(a.href); }
+});
+$("#files-kind").addEventListener("click", e => {
+  const b = e.target.closest("[data-kind]");
+  if (b) { FILES.kind = b.dataset.kind; keepFiles(); drawFiles(); }
 });
 $("#files-q").addEventListener("input", drawFiles);
 $("#files-view").addEventListener("click", e => {
@@ -2570,6 +2604,56 @@ $("#files-view").addEventListener("click", e => {
   if (b) { FILES.view = b.dataset.view; keepFiles(); drawFiles(); }
 });
 $("#files-screens").onchange = () => { FILES.screens = $("#files-screens").checked; keepFiles(); drawFiles(); };
+
+// ── Links: every one said in this chat, newest first (1 Dec 2026) ──────────
+// Chad: "if you toss me a url i dont gotta scroll up if i forget it". From
+// every message, yours and the answers: [words](url) keeps its words, a bare
+// url is shown as itself; the chat's own files (files/...) are the Files
+// panel's. One url said twice is listed once, where it was said last.
+const LINK_MD = /!?\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;
+const LINK_BARE = /https?:\/\/[^\s<>()"'`\]]+/g;
+function chatLinks() {
+  const seen = new Map();
+  (current?.messages || []).forEach((m, i) => {
+    const text = String(m.content || "");
+    const found = [];
+    for (const x of text.matchAll(LINK_MD)) found.push({ url: x[2], words: x[0].startsWith("!") ? "" : x[1].trim() });
+    const plain = text.replace(LINK_MD, " ");
+    for (const x of plain.matchAll(LINK_BARE)) found.push({ url: x[0].replace(/[.,;:!?*_]+$/, ""), words: "" });
+    for (const l of found) {
+      const was = seen.get(l.url);
+      seen.delete(l.url);                                      // said again: it moves to where it was said last
+      seen.set(l.url, { ...l, words: l.words || was?.words || "", m, i });
+    }
+  });
+  return [...seen.values()].reverse();
+}
+function drawLinks() {
+  const all = current ? chatLinks() : [];
+  $("#links-count").textContent = all.length || "";
+  const q = ($("#links-q").value || "").trim().toLowerCase();
+  const hits = q ? all.filter(l => `${l.url} ${l.words}`.toLowerCase().includes(q)) : all;
+  if (!hits.length) {
+    $("#links").innerHTML = `<p class="muted">${!current ? "Open a chat to see its links."
+      : q ? `No link here says “${esc(q)}”.` : "No links said in this chat yet."}</p>`;
+    return;
+  }
+  $("#links").innerHTML = hits.map(l => {
+    let host = l.url;
+    try { const u = new URL(l.url); host = u.host + (u.pathname !== "/" ? u.pathname : ""); } catch {}
+    return `<div class="file link-row"><a class="link-go" href="${esc(l.url)}" target="_blank" rel="noopener" title="${esc(l.url)}">`
+         + `<div class="by${l.m.role === "user" && !l.m.source ? " me" : ""}">${esc(whoName(l.m))}:</div>`
+         + (l.words ? `<div class="link-words">${esc(l.words)}</div>` : "")
+         + `<div class="path">${esc(host)}</div>`
+         + `<div class="when">${l.m.at ? esc(when(l.m.at)) : ""}</div></a>`
+         + `<button type="button" class="ghost link-back" data-goto="${l.i}" title="where it was said">↩</button></div>`;
+  }).join("");
+}
+$("#links-q").addEventListener("input", drawLinks);
+$("#links").addEventListener("click", e => {
+  const back = e.target.closest("[data-goto]");
+  if (back && current) { e.preventDefault(); openAt(current.id, Number(back.dataset.goto)); }
+});
 
 // Every frame this chat was shown, newest first, in the screen-share panel.
 function drawShots() {
@@ -3076,6 +3160,16 @@ for (const k of SETTINGS) {
 
 // The Settings tab is the whole app's: who's here, the backends, the projects.
 let OPEN_PROJECT = null;
+// The settings cards fold, and stay as they were left (this browser's storage).
+const CARD_FOLDS = new Set(local("symposium.settingsFolded", []));
+document.querySelectorAll("#settings details.card.fold").forEach(d => {
+  d.open = !CARD_FOLDS.has(d.dataset.card);
+  d.addEventListener("toggle", () => {
+    d.open ? CARD_FOLDS.delete(d.dataset.card) : CARD_FOLDS.add(d.dataset.card);
+    keep("symposium.settingsFolded", [...CARD_FOLDS]);
+  });
+});
+
 function drawSettings() {
   loadModels();
   $("#a-you").value = CFG.you || "";
@@ -3706,14 +3800,8 @@ async function picDraw() {
   }
 }
 
-$("#picture-btn").onclick = () => {
-  const p = $("#p-picture");
-  if (BARS.rail === false) foldBar("rail", true);            // the panel is in the rail: unfold it to show it
-  p.open = true;
-  if (!PIC_OPTIONS) picLoadOptions();
-  picEl("text").focus();
-  p.scrollIntoView({ block: "nearest" });
-};
+// (The composer's own picture button went on 1 Dec 2026: the Picture panel in
+// the rail is the one place for it.)
 $("#p-picture").addEventListener("toggle", () => { if ($("#p-picture").open && !PIC_OPTIONS) picLoadOptions(); });
 // ↻: the image nodes look at their models folders again - a model or LoRA
 // put there since shows up (1 Dec 2026: this only re-read the last scan, and

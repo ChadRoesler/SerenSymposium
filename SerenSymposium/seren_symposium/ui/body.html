@@ -121,14 +121,17 @@
       <div class="at-pop" id="at-pop" role="listbox" aria-label="seats in this room" hidden></div>
       <div class="input-grip" id="input-grip" title="drag up to make the box taller, down for shorter - double-click for the usual height"></div>
       <textarea id="input" placeholder="Type a message… Markdown works. Enter sends, Shift+Enter for a new line"></textarea>
+      <!-- hold to talk in the middle of the row (1 Dec 2026); the picture button went,
+           the Picture panel in the rail is the one place for it -->
       <div class="buttons">
-        <button type="button" class="ghost" id="picture-btn" title="ask for a picture">🖼 picture</button>
+        <span class="buttons-side"></span>
         <button type="button" class="ghost ears" id="ears-btn" title="hold to talk - or hold Ctrl+Space anywhere">🎙 hold to talk</button>
-        <span class="grow"></span>
+        <span class="buttons-side end">
         <button type="button" class="ghost" id="clear">clear</button>
         <!-- while an answer is coming: when THIS message goes (the chat's `interrupt`, changed here for one message) -->
         <select id="send-when" hidden title="when this message goes. After the round: it waits for everyone. After this seat: the one speaking finishes, the rest are not asked. Stop and send: the answer is stopped where it is and this goes at once. This choice is for this message only; the chat's own is under its gear."></select>
         <button class="primary send" id="send">send</button>
+        </span>
       </div>
     </form>
     <div class="dropcover" id="dropcover">drop to attach</div>
@@ -204,6 +207,11 @@
     </details>
     <details class="panel" id="p-files" open>
       <summary>Files <span class="count" id="files-count"></span></summary>
+      <!-- Pictures one side, every other file the other (1 Dec 2026: a yaml was lost among the pictures) -->
+      <div class="files-kind seg" id="files-kind">
+        <button type="button" data-kind="pictures">pictures <span class="count" id="files-n-pictures"></span></button><button
+                type="button" data-kind="files">files <span class="count" id="files-n-files"></span></button>
+      </div>
       <div class="files-bar">
         <input id="files-q" type="search" placeholder="search this chat's files" autocomplete="off">
         <span class="seg" id="files-view">
@@ -214,6 +222,13 @@
       </div>
       <label class="files-screens"><input type="checkbox" id="files-screens"> include screen shares</label>
       <div class="files" id="files"></div>
+    </details>
+    <!-- Every link said in this chat, by anyone, newest first: no scrolling back for the one
+         from an hour ago (1 Dec 2026). A click opens it; ↩ goes to where it was said. -->
+    <details class="panel" id="p-links">
+      <summary>Links <span class="count" id="links-count"></span></summary>
+      <div class="files-bar"><input id="links-q" type="search" placeholder="search this chat's links" autocomplete="off"></div>
+      <div class="files links" id="links"></div>
     </details>
     <details class="panel" id="p-screen">
       <summary>Screen share <span class="count" id="screen-state"></span></summary>
@@ -264,8 +279,10 @@
 <!-- ── Settings: the whole app ─────────────────────────────────────── -->
 <section class="view" id="settings">
   <div class="pages">
-    <div class="card">
-      <h3>Who's here</h3>
+    <!-- The cards fold away, each remembering how it was left (1 Dec 2026: "just to make
+         moving around easier"); the Symposium card at the bottom stays as it is. -->
+    <details class="card fold" data-card="who" open>
+      <summary><h3>Who's here</h3></summary>
       <div class="form">
         <label for="a-you">your name</label><input id="a-you" maxlength="60">
         <label for="a-claude_name">Claude's name</label><input id="a-claude_name" maxlength="60">
@@ -278,9 +295,9 @@
         <span></span><label class="check"><input type="checkbox" id="a-confirm_destructive"> ask before deleting or rewinding</label>
         <p class="note">Kept with your chats (<span id="a-prefs-file"></span>), not in the yaml, so a reinstall leaves them alone.</p>
       </div>
-    </div>
-    <div class="card" id="set-claude">
-      <h3>Claude <span class="muted" id="c-title"></span></h3>
+    </details>
+    <details class="card fold" id="set-claude" data-card="claude" open>
+      <summary><h3>Claude <span class="muted" id="c-title"></span></h3></summary>
       <dl class="facts" id="c-facts"></dl>
       <div class="form c-form">
         <label for="c-mode">permission mode</label>
@@ -302,12 +319,12 @@
           project or a chat says not to inherit. An <b>Always</b> answered for every chat lands on this list (for this
           chat or this project, it is kept there). Kept with your chats, not in the yaml.</p>
       </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>Projects</h3><button type="button" class="ghost" id="p-add">+ new project</button></div>
+    </details>
+    <details class="card fold" data-card="projects" open>
+      <summary class="card-head"><h3>Projects</h3><button type="button" class="ghost" id="p-add">+ new project</button></summary>
       <p class="muted">A project's settings are where its chats start; a chat can change any of them for itself (⚙ above the chat).</p>
       <div id="set-projects"></div>
-    </div>
+    </details>
     <div class="card">
       <h3>Symposium</h3>
       <dl class="facts" id="set-about"></dl>
