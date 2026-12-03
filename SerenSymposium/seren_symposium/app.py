@@ -77,6 +77,8 @@ from seren_meninges.viewer import render_from_dir
 
 from . import __version__ as _fallback_version
 from . import attachments, avatars, behind, preface, carabiner, claude_voice, ears, pictures, room, screen, stack, terminal
+from . import status as can_do                 # the Backend tab's cards; `status` is too common a word to shadow
+from . import house
 from . import permissions
 from .config import FolderPreset, SymposiumConfig, load_config
 from .prefs import Invalid as BadPref
@@ -270,7 +272,10 @@ def plan_claude(cfg: SymposiumConfig, store: SessionStore, s: dict[str, Any], la
                                         resumed=bool(resume)),
         "resume": resume, "model": model, "system_prompt": system, "system_replace": replace,
         "add_dirs": [str(folder)],
-        "allow": ([claude_voice.folder_rule(str(folder))] if cfg.claude.save_files else []) + perms["allow"],
+        "allow": ([claude_voice.folder_rule(str(folder))] if cfg.claude.save_files else []) + perms["allow"]
+                 # share_to_house touches only this chat's own files, so it never asks (house);
+                 # a turn's own allowance - a side copy, given nothing, does not get it
+                 + (["mcp__symposium__share_to_house"] if cfg.claude.ask else []),
         "mode": perms["mode"],
         "effort": think["effort"], "thinking_display": think["thinking_display"],
         # Where it runs (a picked-up chat: where its conversation began), and
@@ -536,6 +541,15 @@ async def bring_back(cfg: SymposiumConfig, store: SessionStore, turn: Turn, answ
     found: list[dict[str, Any]] = []
     if before is not None:
         answer, found = attachments.adopt_saved(answer, store, turn.session, before)
+    # A gallery picture named by its address or its path on another box:
+    # fetched through Lodestar, with Symposium's key, into the chat (house).
+    if house.GALLERY_REF.search(answer):
+        try:
+            async with house.lodestar_client(cfg) as c:
+                answer, brought = await house.bring_gallery(c, store, turn.session, answer)
+            found += brought
+        except Exception:  # noqa: BLE001 - a picture not brought stays a link; the answer is kept either way
+            log.exception("gallery pictures in an answer could not be brought into %s", turn.session)
     if cfg.files.fetch_images:
         answer, fetched = await attachments.capture_images(answer, store, turn.session,
                                                            int(cfg.files.max_mb * 1024 * 1024))
@@ -1462,6 +1476,41 @@ def create_app(config: Optional[SymposiumConfig] = None) -> FastAPI:
             "url": url, "reachable": True, "status": "ok",
             "detail": f"inference on {node}" if node else "ready"}}
 
+    @app.get("/api/status")
+    async def status_now(request: Request):
+        """The Backend tab: can you chat, draw, talk and listen here right
+        now - and if not, why, in plain words (seren_symposium.status, 1 Dec
+        2026). Lodestar's real health and its capability map, Claude's last
+        start-up report, the carabiner, the microphone; nothing new is asked
+        of any other service."""
+        lod = (await health(request))["lodestar"]
+        caps: dict[str, Any] = {}
+        if lod.get("reachable"):
+            try:
+                r = await request.app.state.client.get("/api/v1/cluster/capabilities", timeout=10)
+                if r.status_code == 200:
+                    caps = (r.json() or {}).get("capabilities") or {}
+            except Exception:  # noqa: BLE001 - without the map, the cards say what they can
+                pass
+        store: SessionStore = request.app.state.sessions
+
+        def gather() -> tuple[dict[str, Any], Any, bool, int]:
+            init: dict[str, Any] = {}
+            for row in store.list()[:40]:              # newest first: the last start-up any chat here saw
+                s = store.get(row["id"]) or {}
+                seen = [s.get("claude_init"), *[x.get("claude_init") for x in s.get("seats") or []]]
+                got = max((i for i in seen if isinstance(i, dict) and i), key=lambda i: i.get("at") or 0, default=None)
+                if got:
+                    init = got
+                    break
+            can = ears.available()
+            mics = len(ears.devices()) if cfg.ears.enabled and can else 0
+            return init, carabiner.describe(cfg.claude), can, mics
+        init, clip, can_record, mics = await asyncio.to_thread(gather)
+        return {"lodestar": lod, "cards": can_do.cards(
+            cfg, lodestar=lod, caps=caps, claude_ok=claude_voice.available(cfg.claude), init=init, clip=clip,
+            can_record=can_record, mics=mics)}
+
     @app.post("/api/chat")
     async def chat(request: Request):
         """Proxy to Lodestar with the bearer attached.
@@ -2071,6 +2120,20 @@ def create_app(config: Optional[SymposiumConfig] = None) -> FastAPI:
             return {"behavior": "deny", "message": "Nobody answered in the window."}
         finally:
             desk.pending.pop(pid, None)
+
+    @app.post("/api/permit/share")
+    async def permit_share(request: Request):
+        """{ticket, file, why?} - the claude voice's share_to_house (seren_symposium.
+        permit): one of THIS chat's pictures - the ticket says which chat -
+        carried through Lodestar to the gallery beside Memory, its path there
+        handed back for remember(keep=[...]). Symposium carries the bytes; the
+        model only names the file (house, 2 Dec 2026)."""
+        body = await _json(request)
+        desk = request.app.state.permits.get(body.get("ticket")) if isinstance(body, dict) else None
+        if desk is None or not desk.session:
+            return {"ok": False, "error": "no turn here is asking that - nothing was shared"}
+        return await house.share(request.app.state.client, request.app.state.sessions, desk.session,
+                                 str(body.get("file") or ""), str(body.get("why") or "")[:500])
 
     @app.post("/api/permit/answer")
     async def permit_answer(request: Request):

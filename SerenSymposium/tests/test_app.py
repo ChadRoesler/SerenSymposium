@@ -118,6 +118,7 @@ def test_symposium_exposes_no_route_that_bypasses_lodestar(client):
                "/api/claude/models",                      # the carabiner's model list (its own verb, run here)
                "/api/sessions/{sid}/background/{task_id}",  # a running task: the transcript and its output file
                "/api/pictures/rescan",                    # -> Lodestar: the image nodes look at their models again
+               "/api/status",                             # -> Lodestar's health and capability map, and files here
                "/api/sessions/{sid}/files", "/api/sessions/{sid}/files/{name}",
                # what made a picture drawn here: read from the chat's own file
                "/api/sessions/{sid}/files/{name}/settings",
@@ -149,6 +150,7 @@ def test_symposium_exposes_no_route_that_bypasses_lodestar(client):
                "/api/claude/sessions", "/api/claude/sessions/pickup",
                # -> the claude voice's own permission tool, and your answer to it
                "/api/permit", "/api/permit/answer",
+               "/api/permit/share",                       # -> Lodestar: a chat's picture carried to the house's gallery
                # -> this desktop's screen, taken here
                "/api/screen", "/api/screen/latest", "/api/screen/sources",
                # -> this desktop's microphone, recorded here; the words come

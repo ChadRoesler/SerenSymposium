@@ -29,7 +29,12 @@ const PRESET = { model_override: "model" };
 
 // Projects are the yaml's folders; a chat is a session in one. The server
 // still says folder and session - those are the wire names.
-let CFG = null, tab = "chat", folder = "", SESSIONS = [], current = null, drawing = false, HEALTH = null;
+let CFG = null, tab = "chat", folder = "", SESSIONS = [], current = null, HEALTH = null;
+// The chats a picture is being drawn into (2 Dec 2026: one flag for the whole
+// window held every chat while one drew). Only that chat waits for it - its
+// own answer and the picture would otherwise land in it at once.
+const DRAWING = new Set();
+const drawingHere = () => current != null && DRAWING.has(current.id);
 // Files waiting in the tray: {id, name, size, type, file?, url?, stored?} -
 // `stored` once it is on the server (an edit puts a message's files back).
 let PENDING = [];
@@ -167,7 +172,7 @@ $("#behind").onclick = async e => {
 let OPENING = 0;
 const SENDING = new Set();
 const PLACEHOLDER = $("#input").placeholder;
-const chatBusy = () => drawing || (current != null && ANSWERING.has(current.id));
+const chatBusy = () => drawingHere() || (current != null && ANSWERING.has(current.id));
 // How what is sent mid-answer goes once the answer is in: this chat's own
 // setting, else every chat's (Settings, "sent mid-answer"), else meld.
 const QUEUE_NAMES = { meld: "together, as one message", each: "one at a time, an answer each", hold: "held until I let them go" };
@@ -218,25 +223,26 @@ function lockComposer() {
   const locked = chatBusy();
   // An answer coming does not lock the box: what you send now waits its turn
   // (QUEUE) and goes the moment this answer is in. A picture being drawn does.
-  $("#send").disabled = drawing;
-  $("#send").textContent = locked && !drawing ? "send after" : "send";
+  $("#send").disabled = drawingHere();
+  $("#send").textContent = locked && !drawingHere() ? "send after" : "send";
   const how = queueMode();
   const when = $("#send-when"), labels = interruptLabels();
-  when.hidden = !locked || drawing;
+  when.hidden = !locked || drawingHere();
   if (!when.hidden) {
     const now = interruptMode();
     const html = Object.entries(labels).map(([k, name]) => `<option value="${k}">${esc(name)}</option>`).join("");
     if (when.innerHTML !== html) when.innerHTML = html;
     when.value = now;
   } else WHEN_ONCE = null;                         // a choice for one message does not outlive the answer it was made in
-  $("#send").title = !locked || drawing ? ""
+  $("#send").title = !locked || drawingHere() ? ""
     : how === "hold" ? "an answer is coming: this waits above the box until you let it go"
     : how === "each" ? "an answer is coming: this is sent as soon as it is in"
     : "an answer is coming: this goes when it is in, as one message with anything else waiting";
   // The line is redrawn either way (its buttons read differently mid-answer);
   // with no answer coming, whatever is waiting and not held goes.
   setTimeout(() => { drawQueue(); drawBehind(); if (!chatBusy()) drainQueue(); }, 0);
-  $("#input").placeholder = locked && !drawing
+  $("#input").placeholder = drawingHere() ? "drawing a picture into this chat… other chats are free meanwhile"
+    : locked
     ? (how === "hold" ? "answering… what you send now waits until you let it go"
        : how === "each" ? "answering… what you send now goes as soon as this answer is in"
        : "answering… what you send now goes as one message when this answer is in")
@@ -294,7 +300,7 @@ function show(t) {
   document.querySelectorAll(".tabbar .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === t));
   if (t === "settings") drawSettings();
-  if (t === "backend") { drawServices(); pingAll(); }
+  if (t === "backend") { drawServices(); loadStatus(); if (SVC_OPEN) pingAll(); }
 }
 
 // ── Projects and chats ──────────────────────────────────────────────────
@@ -1942,7 +1948,7 @@ $("#composer").addEventListener("submit", e => {
   e.preventDefault();
   const text = $("#input").value.trim();
   if (!text && !PENDING.length) return;
-  if (current && chatBusy() && !drawing) {
+  if (current && chatBusy() && !drawingHere()) {
     const when = interruptMode();
     WHEN_ONCE = null;                              // the choice was for this message
     queueMessage(text, when);
@@ -3491,9 +3497,40 @@ function serviceList() {
 
 function lodestarHost() { try { return new URL(CFG.lodestar).host; } catch { return "\0"; } }
 
+// The top of the tab: can you chat, draw, talk and listen here right now - and
+// if not, why, in plain words (GET /api/status; seren_symposium.status, 1 Dec
+// 2026). The Seren services below fold away: a glance for the house's own.
+let STATUS = null, SVC_OPEN = local("symposium.servicesOpen", false);
+const CAN_WORD = { ok: "ready", warn: "partly", down: "not working", off: "turned off" };
+const CAN_DOT = { ok: "up", warn: "warn", down: "down", off: "" };
+async function loadStatus() {
+  try { STATUS = await call("GET", "/api/status"); } catch (ex) { STATUS = { error: ex.message }; }
+  if (tab === "backend") drawServices();
+}
+setInterval(() => { if (tab === "backend") loadStatus(); }, 20000);
+function statusHtml() {
+  if (!STATUS) return `<p class="muted">Looking…</p>`;
+  if (STATUS.error) return `<p class="muted">Couldn't ask Symposium how it's doing: ${esc(STATUS.error)}</p>`;
+  return `<div class="can-grid">` + STATUS.cards.map(c =>
+    `<div class="can ${esc(c.state)}"><div class="can-head"><span class="dot ${CAN_DOT[c.state] || ""}"></span>`
+    + `<b>${esc(c.title)}</b><span class="can-word">${esc(CAN_WORD[c.state] || c.state)}</span></div>`
+    + `<p class="can-says">${esc(c.says)}</p>`
+    + (c.details?.length ? `<ul class="can-details">${c.details.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : "")
+    + (c.fix ? `<p class="can-fix">${esc(c.fix)}</p>` : "") + `</div>`).join("") + `</div>`;
+}
+
 function drawServices() {
   const chats = SESSIONS.length, projects = folderNames().length;
-  $("#services").innerHTML = serviceList().map(([group, items]) =>
+  const cluster = typeof CFG.viewers?.cluster === "string" ? CFG.viewers.cluster : "";
+  const groups = serviceList();
+  const head = `<div class="group-name">what you can do here</div>` + statusHtml()
+    + `<p class="can-more muted">${chats} chat${chats === 1 ? "" : "s"} in ${projects} project${projects === 1 ? "" : "s"}, kept in `
+    + `<code>${esc(CFG.sessions_dir)}</code>`
+    + (cluster ? ` · <a href="${esc(cluster)}" target="_blank" rel="noopener">the whole cluster ↗</a>` : "") + `</p>`;
+  const fold = groups.length ? `<details class="svc-fold" id="svc-fold"${SVC_OPEN ? " open" : ""}>`
+    + `<summary>Seren services <span class="muted">· ${groups.reduce((n, [, items]) => n + items.length, 0)}, `
+    + `each its own page ↗ - "answers" means something replied, not that all is well</span></summary>` : "";
+  $("#services").innerHTML = head + fold + groups.map(([group, items]) =>
     `<div class="group-name">${esc(group)}</div><div class="svc-grid">` + items.map(([name, url]) => {
       const [proper, color, what] = FAMILY[name] || [name, "", ""];
       let host = ""; try { host = new URL(url).host; } catch {}
@@ -3503,13 +3540,11 @@ function drawServices() {
            + `<span class="s-state" data-state="${esc(url)}"><span class="dot"></span><span>checking</span></span>`
            + `<span class="spark" data-spark="${esc(url)}"></span></a>`;
     }).join("") + `</div>`).join("")
-    + `<div class="group-name">here</div><div class="svc-grid">`
-    + `<div class="svc static"><span class="s-head"><span class="s-name">Claude voice</span></span>`
-    + `<span class="s-detail">${CFG.claude?.available ? `${esc(CFG.claude.name)} answers in chats set to it` : "the claude CLI is not on this machine"}</span>`
-    + `<span class="s-state"><span class="dot ${CFG.claude?.available ? "up" : "down"}"></span><span>${CFG.claude?.available ? "here" : "missing"}</span></span></div>`
-    + `<div class="svc static"><span class="s-head"><span class="s-name">Chats</span></span>`
-    + `<span class="s-detail">${chats} chat${chats === 1 ? "" : "s"} in ${projects} project${projects === 1 ? "" : "s"}</span>`
-    + `<span class="s-state"><span>${esc(CFG.sessions_dir)}</span></span></div></div>`;
+    + (groups.length ? `</details>` : "");
+  $("#svc-fold")?.addEventListener("toggle", e => {
+    SVC_OPEN = e.target.open; keep("symposium.servicesOpen", SVC_OPEN);
+    if (SVC_OPEN) pingAll();
+  });
   drawPings();
 }
 
@@ -3526,14 +3561,15 @@ async function pingAll() {
   await Promise.all(urls.map(async url => { PINGS[url] = [...(PINGS[url] || []), await ping(url)].slice(-16); }));
   drawPings();
 }
-setInterval(() => { if (tab === "backend") pingAll(); }, 10000);
+setInterval(() => { if (tab === "backend" && SVC_OPEN) pingAll(); }, 10000);
 
 function drawPings() {
   document.querySelectorAll("[data-state]").forEach(el => {
     const url = el.dataset.state, seen = PINGS[url];
     if (!seen) return;
     const ms = seen.at(-1);
-    let label = ms == null ? "not answering" : `up · ${ms} ms`, cls = ms == null ? "down" : "up";
+    // A no-cors ping: something replied, or nothing did - never whether it is well.
+    let label = ms == null ? "no answer" : `answers · ${ms} ms`, cls = ms == null ? "down" : "up";
     // Lodestar's widget knows more than a ping: whether a model is serving.
     let why = "";
     if (url.includes(lodestarHost()) && HEALTH?.lodestar && ms != null) {
@@ -3615,6 +3651,7 @@ function takePic() {
   const waiting = PIC_TRANSLATING?.key === key;
   picEl("prompt").readOnly = waiting; picEl("prompt").classList.toggle("waiting", waiting);
   if (!waiting) picStatus("");
+  picDrawButton();                                 // drawing into another chat leaves this one's button free
   const before = PIC.model;
   PIC_OWN = !!d && "model" in d;
   Object.assign(PIC, { model: "", size: "", loras: {} },
@@ -3658,7 +3695,7 @@ async function picLoadOptions() {
     picNote(ex.body?.error || ex.message, true);
     picState("unavailable");
   }
-  picEl("draw").disabled = !PIC_OPTIONS;
+  picDrawButton();
 }
 
 async function picModelChanged() {
@@ -3775,15 +3812,24 @@ async function picPlan() {
   } catch (ex) { PIC_PLAN = null; picEl("plan-box").hidden = true; picNote(ex.body?.error || ex.message, true); }
 }
 
+// The panel's draw button, for the chat on screen: busy while a picture is
+// being drawn into THIS chat, free in every other.
+function picDrawButton() {
+  picEl("draw").disabled = !PIC_OPTIONS || drawingHere();
+  $("#chat .pic").classList.toggle("busy", drawingHere());
+}
+
 async function picDraw() {
   if (chatBusy()) return;
   const req = picRequest();
   if (!req.prompt) { picNote("a prompt first: translate, or write one", true); return; }
   const asked = picEl("text").value.trim() || req.prompt;
-  drawing = true; lockComposer(); picEl("draw").disabled = true;
-  $("#chat .pic").classList.add("busy"); picNote("drawing… this can take a minute or two");
+  let sid = null;
+  picEl("draw").disabled = true;
+  $("#chat .pic").classList.add("busy"); picNote("drawing… this can take a minute or two - other chats are free meanwhile");
   try {
-    const sid = (await ensureSession()).id;
+    sid = (await ensureSession()).id;
+    DRAWING.add(sid); lockComposer();
     const seat = current?.seats?.length ? picEl("seat").value : "";
     const got = await call("POST", "/api/pictures/draw", { session: sid, asked, why: asked, request: req,
                                                            ...(seat ? { seat, private: picEl("private").checked } : {}) });
@@ -3795,8 +3841,8 @@ async function picDraw() {
   } catch (ex) {
     picNote([ex.body?.error, ex.body?.detail].filter(Boolean).join(" - ") || ex.message, true);
   } finally {
-    drawing = false; lockComposer(); picEl("draw").disabled = !PIC_OPTIONS;
-    $("#chat .pic").classList.remove("busy");
+    if (sid) DRAWING.delete(sid);
+    lockComposer(); picDrawButton();
   }
 }
 

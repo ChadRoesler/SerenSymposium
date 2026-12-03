@@ -42,6 +42,36 @@ TOOL = {
                                    "tool_use_id": {"type": "string"}},
                     "required": ["tool_name", "input"]},
 }
+# 2 Dec 2026 (seren_symposium.house): a picture sent in this chat lives on the
+# person's desktop, where Memory - on the house's box - cannot reach it. This
+# carries it there by its bytes (Symposium holds them; the model names the
+# file), and hands back the path Memory's remember(keep=[...]) takes.
+SHARE = {
+    "name": "share_to_house",
+    "description": ("Carries one of THIS chat's pictures to the house - the Workbench gallery beside Memory - "
+                    "and returns its path there. Use it before remember(keep=[...]) or keep_with_memory on a picture "
+                    "the person sent here: a path in this chat's files folder is on their desktop, which Memory "
+                    "cannot reach. `file` is the picture's name as attached (pasted-....png) or as stored "
+                    "(ab12cd34-pasted-....png). Pictures only (png, jpeg, gif, webp)."),
+    "inputSchema": {"type": "object",
+                    "properties": {"file": {"type": "string", "description": "the picture's file name in this chat"},
+                                   "why": {"type": "string", "description": "a few words kept beside it (optional)"}},
+                    "required": ["file"]},
+}
+
+
+def share(file: str, why: str = "") -> dict[str, Any]:
+    url, ticket = os.environ.get(URL_ENV, ""), os.environ.get(TICKET_ENV, "")
+    if not url or not ticket:
+        return {"ok": False, "error": "Symposium did not say where to ask, so nothing was shared."}
+    body = json.dumps({"ticket": ticket, "file": file, "why": why}).encode("utf-8")
+    req = urllib.request.Request(url.rstrip("/") + "/share", data=body, method="POST",
+                                 headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError) as ex:
+        return {"ok": False, "error": f"Symposium could not be asked ({type(ex).__name__})."}
 
 
 def ask(tool_name: str, tool_input: Any, tool_use_id: str = "") -> dict[str, Any]:
@@ -71,14 +101,18 @@ def handle(msg: dict[str, Any]) -> "dict[str, Any] | None":
         result: Any = {"protocolVersion": version, "capabilities": {"tools": {}},
                        "serverInfo": {"name": "symposium", "version": "1"}}
     elif method == "tools/list":
-        result = {"tools": [TOOL]}
+        result = {"tools": [TOOL, SHARE]}
     elif method == "tools/call":
         params = msg.get("params") or {}
-        if params.get("name") != "permit":
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "no such tool"}}
         a = params.get("arguments") or {}
-        decision = ask(str(a.get("tool_name") or ""), a.get("input") or {}, str(a.get("tool_use_id") or ""))
-        result = {"content": [{"type": "text", "text": json.dumps(decision)}]}
+        if params.get("name") == "share_to_house":
+            out = share(str(a.get("file") or ""), str(a.get("why") or ""))
+            result = {"content": [{"type": "text", "text": json.dumps(out)}], "isError": not out.get("ok")}
+        elif params.get("name") == "permit":
+            decision = ask(str(a.get("tool_name") or ""), a.get("input") or {}, str(a.get("tool_use_id") or ""))
+            result = {"content": [{"type": "text", "text": json.dumps(decision)}]}
+        else:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "no such tool"}}
     elif method == "ping":
         result = {}
     else:

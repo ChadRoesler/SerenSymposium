@@ -173,7 +173,10 @@ def test_claude_may_write_in_the_chats_folder_and_only_there(make_client, runs):
     sid = tc.post("/api/sessions", json={"folder": "den"}).json()["id"]
     lines(tc.post("/api/chat/stream", json={"session": sid, "prompt": "draw"}))
     argv = runs()[-1]["argv"]
-    tools = allowed(argv)
+    # share_to_house (house, 2 Dec 2026) writes nothing here: it carries a
+    # picture of this chat to the house, and is a turn's own allowance.
+    share = "mcp__symposium__share_to_house"
+    tools = [t for t in allowed(argv) if t != share]
     rule = claude_voice.folder_rule(flag(argv, "--add-dir"))
     assert tools == [rule] and rule.startswith("Edit(//") and rule.endswith(f"{sid}.files/**)")
 
@@ -184,7 +187,7 @@ def test_claude_may_write_in_the_chats_folder_and_only_there(make_client, runs):
     sid = tc.post("/api/sessions", json={"folder": "den"}).json()["id"]
     lines(tc.post("/api/chat/stream", json={"session": sid, "prompt": "draw"}))
     argv = runs()[-1]["argv"]
-    assert allowed(argv) == ["mcp__workbench__*"]
+    assert [t for t in allowed(argv) if t != share] == ["mcp__workbench__*"]
 
 
 @pytest.mark.parametrize("path, rule", [

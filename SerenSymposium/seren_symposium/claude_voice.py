@@ -322,7 +322,10 @@ def argv(cfg: ClaudeConfig, *, resume: Optional[str], new_id: str,
     servers: dict[str, Any] = {n: ({**s, "alwaysLoad": True} if n in cfg.mcp_always_load else s)
                                for n, s in (named or {}).items()}
     if ask:
-        servers["symposium"] = {"command": permit_server()[0], "args": permit_server()[1:]}
+        # The window's own server: the permission prompt, and share_to_house
+        # (seren_symposium.house) - loaded from the start, so the model knows
+        # it can carry a picture of this chat to the house before keeping it.
+        servers["symposium"] = {"command": permit_server()[0], "args": permit_server()[1:], "alwaysLoad": True}
         out += ["--permission-prompt-tool", "mcp__symposium__permit"]
     if servers:
         out += ["--mcp-config", json.dumps({"mcpServers": servers})]
