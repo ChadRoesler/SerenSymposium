@@ -112,6 +112,10 @@ input.inplace { padding: 2px 6px; font-size: 13px; min-width: 0; width: 100%; }
               transform: skewX(-35deg); border-radius: 0 0 10px 5px; }
 .msg.me::after { left: auto; right: 0; transform: skewX(35deg) scaleX(-1); }
 .msg.err { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+/* why a turn failed, under what it got through (app.keep_failed) */
+.failed { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.failed b { font-weight: 600; overflow-wrap: anywhere; }
+.failed span { font-size: 12px; color: var(--text-dim); }
 .who { font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 2px; }
 .msg.me .who { color: var(--sel-text); }
 .tool { font-size: 12px; color: var(--text-dim); font-style: italic; }

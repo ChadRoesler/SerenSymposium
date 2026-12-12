@@ -229,13 +229,26 @@ def test_the_stream_is_lodestars_line_for_line_then_saved(lodestar):
     assert answer["meta"]["tool_rounds"] == 1
 
 
-def test_a_stream_that_ends_in_error_keeps_nothing(lodestar):
+def test_a_stream_that_ends_in_error_keeps_the_message_and_what_came(lodestar):
     tc, _ = lodestar(stream=[{"type": "chunk", "content": "hal"},
                              {"type": "error", "error": "llama-server timed out"}])
     sid = tc.post("/api/sessions", json={}).json()["id"]
     events = _events(tc.post("/api/chat/stream", json={"session": sid, "prompt": "hi"}))
-    assert events[-1]["type"] == "error"
-    assert tc.get(f"/api/sessions/{sid}").json()["messages"] == []
+    assert [e["type"] for e in events] == ["chunk", "error", "saved"] and events[1]["kept"] is True
+    asked, said = tc.get(f"/api/sessions/{sid}").json()["messages"]
+    assert asked["content"] == "hi" and said["content"] == "hal"
+    assert said["meta"]["failed"] == {"error": "llama-server timed out"}
+
+
+def test_a_stream_that_just_ends_is_a_failure_too(lodestar):
+    tc, seen = lodestar(stream=[])
+    sid = tc.post("/api/sessions", json={}).json()["id"]
+    events = _events(tc.post("/api/chat/stream", json={"session": sid, "prompt": "hi"}))
+    assert [e["type"] for e in events] == ["error", "saved"]
+    tc.post("/api/chat/stream", json={"session": sid, "prompt": "still there?"})
+    # the model is never handed a blank turn, or two of yours in a row
+    assert seen[-1][1]["history"] == [{"role": "user", "content": "hi"},
+                                      {"role": "assistant", "content": "(no answer came back)"}]
 
 
 def test_a_stream_401_is_annotated_like_chats(lodestar):

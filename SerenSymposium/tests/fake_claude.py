@@ -2,7 +2,9 @@
 stream-json in the shapes the real one does (captured from claude 2.1),
 so the claude voice is tested without a login, a network or a bill.
 
-FAKE_CLAUDE picks what happens:  ok (default) | fail | die
+FAKE_CLAUDE picks what happens:  ok (default) | fail | die | limit
+(limit: the five-hour limit, where the answer would have been - after its tools;
+before anything at all with FAKE_CLAUDE_NO_TOOLS. FAKE_CLAUDE_LIMIT: the words.)
 FAKE_CLAUDE_LOG, when set, gets one JSON line per run: {argv, prompt, cwd, env}
 (env: the switches Symposium sets for the CLI, when it set them).
 --fork-session with --resume: as the real one, the turn is in a NEW conversation,
@@ -51,6 +53,17 @@ def out(d):
 
 def event(inner, parent=None):
     out({"type": "stream_event", "event": inner, "parent_tool_use_id": parent})
+
+
+def hit_the_limit(sid):
+    """As claude 2.1 does it: a line of its own in the assistant's place, then
+    a result that is an error saying the same."""
+    words = os.environ.get("FAKE_CLAUDE_LIMIT") or "You've hit your 5-hour limit \u00b7 resets 2:40pm (America/Chicago)"
+    out({"type": "assistant", "uuid": str(uuid.uuid4()), "error": "rate_limit",
+         "message": {"model": "<synthetic>", "content": [{"type": "text", "text": words}]}})
+    out({"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429,
+         "result": words, "session_id": sid})
+    sys.exit(1)
 
 
 def ask_permission(args, ask):
@@ -111,6 +124,8 @@ def main():
              "errors": ["No conversation found with session ID: " + sid], "session_id": sid})
         sys.exit(1)
 
+    if mode == "limit" and os.environ.get("FAKE_CLAUDE_NO_TOOLS"):
+        hit_the_limit(sid)
     event({"type": "message_start", "message": {}})
     if first := os.environ.get("FAKE_CLAUDE_SAY_FIRST"):
         event({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
@@ -148,6 +163,8 @@ def main():
     event({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}})
     event({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm"}})
     event({"type": "content_block_stop", "index": 0})
+    if mode == "limit":
+        hit_the_limit(sid)
     if gate := os.environ.get("FAKE_CLAUDE_WAIT"):
         deadline = time.time() + 20
         while not os.path.exists(gate) and time.time() < deadline:

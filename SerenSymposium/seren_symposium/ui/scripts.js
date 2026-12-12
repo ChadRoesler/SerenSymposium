@@ -1108,7 +1108,7 @@ function drawLog() {
   if (!current) {
     const v = voiceOfChat() === "claude" ? voiceName("claude") : "a local model";
     $("#log").innerHTML = `<div class="blank">New chat in <b>${esc(folder || "chats")}</b>, answered by ${esc(v)}.<br>`
-      + `It's kept once the first answer comes back.</div>`;
+      + `It's kept once you say something.</div>`;
     return;
   }
   if (document.activeElement !== $("#title")) { $("#title").value = current.title; setRenaming(false); }
@@ -1275,6 +1275,9 @@ function bubble(m, i, count, opts = {}) {
     if (steps.length) d.append(stepsEl(steps));
     d.append(renderMd(words, current?.id));
   }
+  // It failed (a usage limit, the API, a node gone): why, under what it had
+  // got through. Its own box, never the answer's words: nobody said this.
+  if (!asked && m.meta?.failed) { d.classList.add("err"); d.append(failedEl(m)); }
   const atts = attachmentsEl(m.files, current?.id, m.content);
   if (atts) d.append(atts);
   layoutPictures(d, isYours(m) ? myPicturesMode() : picturesMode());
@@ -1296,6 +1299,15 @@ function bubble(m, i, count, opts = {}) {
     d.append(meta);
   }
   return d;
+}
+
+function failedEl(m) {
+  const f = m.meta.failed, got = m.content || m.meta.steps?.length;
+  const el = Object.assign(document.createElement("div"), { className: "failed" });
+  el.innerHTML = `<b>${esc(f.detail || f.error || "no answer came back")}</b><span>${got
+    ? "What it got through is kept: say something to carry on from there, or ask again to start the answer over."
+    : "Your message is kept. Ask again when you're ready."}</span>`;
+  return el;
 }
 
 // ── Pictures in a message: full, strip or folded ────────────────────────
@@ -1491,7 +1503,7 @@ function actionsEl(m, i, count) {
   if (m.role === "user" && !m.source) b.push(["edit", "edit: go back to this message and change it"]);
   if (m.role === "assistant" && last) b.push(["retry", "ask again"]);
   if (m.role === "assistant" && !last) b.push(["rewind", "rewind to here: what comes after goes"]);
-  if (m.role === "assistant" && CFG.speech?.enabled) b.push(["say", "say it: hear this answer in the assistant's voice"]);
+  if (m.role === "assistant" && m.content && CFG.speech?.enabled) b.push(["say", "say it: hear this answer in the assistant's voice"]);
   b.push(["copy", "copy this message"], ["fork", "fork: a new chat from here"], ["trash", "delete this message"]);
   acts.innerHTML = b.map(([n, t]) =>
     `<button type="button" data-act="${n}" data-i="${i}" title="${esc(t)}"${n === "trash" ? ' class="danger"' : ""}>${icon(n)}</button>`).join("");
@@ -2102,7 +2114,7 @@ async function send(ask) {
     if (kept) {
       given.pending.forEach(p => p.url && URL.revokeObjectURL(p.url));
       if (ask.screen) { SCREEN.sentAt = SCREEN.at; drawTray(); drawCaption(); }
-    } else if (kept === false) giveBack(ask, given);
+    } else if (kept === false) giveBack(ask, given, sid);
   } catch (ex) {
     if (live) { live.stop(); live.el.remove(); }
     // Refused because the chat is answering after all (409): this window did
@@ -2126,8 +2138,8 @@ async function send(ask) {
     if (!sid || current?.id === sid) {
       $("#log").append(bubble({ role: "assistant", content: [ex.message, ex.body?.detail, ex.body?.hint].filter(Boolean).join(" - ") },
                               -1, 0, { cls: "err", bare: true, who: "symposium" }));
-      giveBack(ask, given);
     }
+    giveBack(ask, given, sid);
   } finally {
     if (sid) SENDING.delete(sid);
     lockComposer(); drawSide();
@@ -2135,10 +2147,18 @@ async function send(ask) {
   }
 }
 
-// A turn that didn't come back isn't kept, so what you sent goes back in the
-// composer - words and files - rather than making you do it again.
-function giveBack(ask, given) {
+// What never reached the chat goes back in the composer - words and files -
+// rather than making you do it again. In its OWN chat's composer: if you have
+// gone to another, it waits there as that chat's draft (11 Dec 2026: it was
+// dropped). A turn that failed later is kept by the server (app.keep_failed).
+function giveBack(ask, given, sid = null) {
   if (ask.retry) return;
+  if (sid && current?.id !== sid) {
+    const d = DRAFTS.get(sid);
+    DRAFTS.set(sid, { text: [given.prompt, d?.text].filter(Boolean).join("\n\n"),
+                      pending: [...(given.pending || []), ...(d?.pending || [])] });
+    return keepDrafts();
+  }
   if (given.prompt && !$("#input").value) $("#input").value = given.prompt;
   if (!PENDING.length) { PENDING = given.pending; drawTray(); }
 }
@@ -2311,6 +2331,9 @@ async function follow(sid, r, ctrl, pre = null, asked = null, retry = false) {
                                                        -1, 0, { cls: "err", bare: true, who: "symposium" }));
       });
     } else if (ev.type === "error") {
+      // Kept (app.keep_failed): the `saved` that follows redraws the chat with
+      // your message and why it failed. What waits is not fired into it.
+      if (ev.kept) { if (!ev.seat || ev.limit) holdLine(sid); return; }
       if (ev.seat) { roomErrors.push(`${seatWho(ev.seat)}: ${[ev.error, ev.detail].filter(Boolean).join(" - ")}`); return; }
       failed = ev;
     }

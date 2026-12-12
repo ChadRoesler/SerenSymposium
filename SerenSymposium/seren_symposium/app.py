@@ -495,6 +495,7 @@ def plan_turn(cfg: SymposiumConfig, store: SessionStore, body: Any,
                                 status_code=409)
         return Turn({}, sid, prompt, keep, files=files,
                     claude=plan_claude(cfg, store, s, layered, messages, prompt, files))
+    layered["history"] = [answered(m) for m in messages]
     layered["prompt"] = attachments.with_files(
         prompt, attachments.for_local(files, store, sid, cfg.files.inline_max_chars))
     return Turn(to_lodestar_payload(cfg, layered), sid, prompt, keep, files=files)
@@ -616,6 +617,70 @@ def keep_stopped(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
                         source=turn.source, by=turn.by, claude_init=heard.init or None, stopped=True)
 
 
+# A limit every model shares, as against one model's own ("your Fable limit"):
+# the rest of a room's round would only hit it too.
+_EVERYONES_LIMIT = re.compile(r"\b(?:5-hour|session|weekly) limit\b|out of usage credits", re.I)
+
+
+def keep_failed(cfg: SymposiumConfig, store: SessionStore, turn: Turn, event: dict[str, Any],
+                heard: "Optional[claude_voice.ClaudeTurn]" = None, said: str = "",
+                tools: Optional[list[str]] = None) -> Optional[dict[str, Any]]:
+    """A turn that failed - a usage limit, the API, a node gone - is KEPT: the
+    person's message, whatever was said and done before it broke, and why it
+    broke (meta `failed`, never in the words). The session as kept, or None.
+
+    Until 11 Dec 2026 a failed turn wrote nothing, and the message went back
+    in the composer of the window that sent it - the only copy there was.
+    Chad hit his limit, clicked another chat, and it was gone: "disappears
+    into the ether, never to be seen again". And forty minutes of tool calls
+    before the limit went with it.
+
+    A retry that fails keeps nothing: the exchange it would have replaced
+    is still in the chat, and stays."""
+    if not turn.session or turn.keep is not None:
+        return None
+    why = {k: str(event[k])[:2000] for k in ("error", "detail", "hint") if event.get(k)}
+    try:
+        if heard is None:
+            meta = {**turn.receipt({}, tools), "failed": why}
+            return store.record(turn.session, turn.prompt, said, meta, files=turn.files,
+                                source=turn.source, by=turn.by)
+        meta = {**turn.receipt({"model": heard.model, "node": cfg.claude.name}, heard.tools, heard.kept_steps()),
+                **heard.mark(), "failed": why}
+        found = attachments.keep_tool_images(heard.images, store, turn.session,
+                                             int(cfg.files.max_mb * 1024 * 1024), heard.steps)
+        # Whether its conversation has the message: the CLI started, and it is
+        # one to go back to - resumed, or a new one something happened in. A
+        # new one that never got a word out is let go, and the next turn starts
+        # fresh with the message handed over.
+        saw = (bool(heard.init) and bool((turn.claude or {}).get("resume") or heard.steps)
+               and "no conversation found" not in why.get("detail", "").lower())
+        if turn.seat is not None:
+            return store.record_seat(turn.session, turn.seat, turn.prompt if turn.with_prompt else None,
+                                     heard.answer(""), meta, heard.session_id,
+                                     files=turn.files if turn.with_prompt else None, answer_files=found,
+                                     claude_init=heard.init or None, heard_it=saw, stopped=not heard.ended,
+                                     mark=heard.mark())
+        return store.record(turn.session, turn.prompt, heard.answer(""), meta,
+                            claude_session=heard.session_id if saw else None, files=turn.files, answer_files=found,
+                            source=turn.source, by=turn.by, claude_init=heard.init or None, stopped=not heard.ended)
+    except Exception:  # noqa: BLE001 - the turn must still end, and say why it failed
+        log.exception("a failed turn in %s could not be kept", turn.session)
+        return None
+
+
+NO_ANSWER = "(no answer came back)"
+
+
+def answered(m: dict[str, Any]) -> dict[str, Any]:
+    """`m` as a local model is handed it: an answer that failed or was stopped
+    before a word of it says so, rather than being blank - an empty turn, or
+    two of the person's in a row, is more than some chat templates take."""
+    if m.get("role") != "assistant" or (m.get("content") or "").strip():
+        return m
+    return {**m, "content": NO_ANSWER}
+
+
 def as_told(m: dict[str, Any], words: Optional[str] = None) -> dict[str, Any]:
     """Message `m` as a conversation that missed it is handed it (`words`:
     its content, when not all of it goes). An answer that was stopped goes
@@ -623,13 +688,17 @@ def as_told(m: dict[str, Any], words: Optional[str] = None) -> dict[str, Any]:
     turn may have kept none of it (17 Nov 2026: the chat showed a whole
     answer that its own conversation could not recall saying)."""
     text = m.get("content", "") if words is None else words
-    if not (m.get("meta") or {}).get("stopped"):
+    meta = m.get("meta") or {}
+    if not (meta.get("stopped") or meta.get("failed")):
         return {**m, "content": text}
+    if meta.get("failed") and not text:
+        text = NO_ANSWER
     tools = [f"{s.get('tool') or 'a tool'}: {s.get('summary') or ''}".rstrip(": ")
              for s in (m.get("meta") or {}).get("steps") or [] if s.get("kind") == "tool"]
     used = ("Tools you had started before the stop (their results may not have come back): " + "; ".join(tools)
             if tools else "")
-    return {**m, "content": "\n\n".join(p for p in (text, used) if p), "stopped": True}
+    return {**m, "content": "\n\n".join(p for p in (text, used) if p),
+            "stopped": "failed" if meta.get("failed") else True}
 
 
 def put_on_avatar(cfg: SymposiumConfig, store: SessionStore, turn: Turn, heard: "claude_voice.ClaudeTurn",
@@ -894,6 +963,7 @@ async def claude_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
     # Whose a task this turn leaves running is (claude_voice, behind) - and,
     # once the answer is kept, which answer started it (answer_at, below).
     owner: dict[str, Any] = {"chat": turn.session, "seat": turn.seat}
+    written = False                              # this turn is in the chat: it is not kept twice
     try:
         heard = claude_voice.ClaudeTurn(ask["resume"] or str(uuid.uuid4()))
         if desk is not None:
@@ -933,6 +1003,16 @@ async def claude_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
                 # An image captioned `avatar` is the face this voice wears
                 # from now on (seren_symposium.avatars).
                 worn = put_on_avatar(cfg, store, turn, heard, event, found)
+            if event["type"] == "error":
+                # It failed: kept as it is, with why (keep_failed). `kept` on the
+                # error tells the window the message is in the chat.
+                saved = keep_failed(cfg, store, turn, event, heard)
+                written = saved is not None
+                yield {**event, **({"kept": True} if written else {}),
+                       **({"limit": True} if _EVERYONES_LIMIT.search(str(event.get("detail") or "")) else {})}
+                if written:
+                    yield {"type": "saved", "session": summary(saved)}
+                continue
             yield {"type": "pass", "model": event.get("model"), "node": event.get("node")} if passing else event
             if event["type"] == "done":
                 if turn.seat is not None:
@@ -953,6 +1033,7 @@ async def claude_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
                                          claude_session=heard.session_id, files=turn.files,
                                          answer_files=found, source=turn.source, by=turn.by,
                                          claude_init=heard.init)
+                written = saved is not None
                 if saved is not None:
                     # The answer this turn left: a task it leaves running is
                     # from before a rewind once this message is gone (rewound).
@@ -970,12 +1051,19 @@ async def claude_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
         # cancellation on, so whoever follows it hears `stopped` and `saved`
         # like any other ending.
         saved = None
-        if heard is not None:
+        if heard is not None and not written:
             try:
                 saved = keep_stopped(cfg, store, turn, heard)
             except Exception:  # noqa: BLE001 - a stop must end the turn whatever the keeping does
                 log.exception("a stopped turn in %s could not be kept", turn.session)
-        yield {"type": "stopped", "kept": saved is not None}
+        yield {"type": "stopped", "kept": written or saved is not None}
+        if saved is not None:
+            yield {"type": "saved", "session": summary(saved)}
+    except Exception as ex:  # noqa: BLE001 - ours, not the CLI's: the message is kept all the same
+        log.exception("a turn in %s broke", turn.session)
+        event = {"type": "error", "error": "the turn stopped unexpectedly", "detail": f"{type(ex).__name__}: {ex}"}
+        saved = keep_failed(cfg, store, turn, event, heard) if not written else None
+        yield {**event, **({"kept": True} if written or saved is not None else {})}
         if saved is not None:
             yield {"type": "saved", "session": summary(saved)}
     finally:
@@ -995,9 +1083,9 @@ async def room_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
     seats before it said this round. Every event says whose it is: a `seat`
     line opens each one's part, and the round ends with `round`.
 
-    The person's message goes into the chat with the first seat to come back
-    (a turn that fails writes nothing, as anywhere here); one that fails or
-    passes doesn't stop the round.
+    The person's message goes into the chat with the first seat to come back,
+    with an answer or without one (keep_failed); one that fails or passes
+    doesn't stop the round - unless it is a usage limit all of them share.
 
     A SEAT CAN CALL ON A SEAT (room, "Seats call on each other"): one whose
     last message names another with @name is answered by it next. A seat
@@ -1021,7 +1109,7 @@ async def room_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
         one = Turn({}, turn.session, turn.prompt, files=turn.files if not written else [])
         one.seat, one.with_prompt = name, not written
         one.claude = plan_seat(cfg, store, s, seat, turn.layered, turn.prompt, turn.files, pending=not written)
-        said, halted = "", False
+        said, halted, limited = "", False, False
         async for ev in claude_answer(cfg, store, one, set(), permits):
             if ev["type"] == "saved":
                 written = True
@@ -1029,10 +1117,17 @@ async def room_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
                 said = ev.get("final") or ev.get("response") or ""
             if ev["type"] == "stopped":                # the person said stop: the round ends with this seat
                 halted = True
+            if ev["type"] == "error" and ev.get("limit"):
+                limited = True
             yield {**ev, "seat": name}
         answered.append(name)
         if halted:
             yield {"type": "round", "seats": answered, "volleys": volleys, "stopped": True}
+            return
+        # A usage limit every seat shares: the ones still due would only hit it
+        # too, one after another. The message and the seats so far are kept.
+        if limited:
+            yield {"type": "round", "seats": answered, "volleys": volleys, "limited": True, "not_asked": list(queue)}
             return
         # The person has something to say and asked for it to go when this
         # seat was done (POST .../stop {after: seat}): the seats still due are
@@ -1081,8 +1176,15 @@ async def _with_asks(spoken, desk: PermitDesk):
 async def lodestar_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn, r: httpx.Response):
     """Lodestar's /chat/stream, already open as `r`, as events - line for
     line, nothing renamed - written to the session when `done` comes back,
-    then `saved`. Mirrors claude_answer for the other voice."""
+    then `saved`. Mirrors claude_answer for the other voice: one that fails,
+    or ends without a `done`, is kept as far as it got (keep_failed)."""
     tools: list[str] = []
+    said, over = "", False
+
+    def failed(event: dict[str, Any]) -> list[dict[str, Any]]:
+        saved = keep_failed(cfg, store, turn, event, said=said, tools=tools)
+        return ([{**event, "kept": True}, {"type": "saved", "session": summary(saved)}] if saved is not None
+                else [event])
     try:
         async for line in r.aiter_lines():
             if not line.strip():
@@ -1091,17 +1193,32 @@ async def lodestar_answer(cfg: SymposiumConfig, store: SessionStore, turn: Turn,
                 event = json.loads(line)
             except ValueError:
                 continue
+            if event.get("type") == "error":
+                over = True
+                for out in failed(event):
+                    yield out
+                continue
+            over = over or event.get("type") == "done"
             yield event
-            if event.get("type") == "tool_status" and event.get("tool"):
+            if event.get("type") == "chunk":
+                said += str(event.get("content") or "")
+            elif event.get("type") == "tool_status" and event.get("tool"):
                 tools.append(event["tool"])
+                said = ""                               # what came before the call was its preamble, not the answer
             elif event.get("type") == "done" and turn.session:
                 kept, found = await bring_back(cfg, store, turn, event.get("response") or "")
                 saved = store.record(turn.session, turn.prompt, kept, turn.receipt(event, tools), keep=turn.keep,
                                      files=turn.files, answer_files=found, source=turn.source, by=turn.by)
                 if saved is not None:
                     yield {"type": "saved", "session": summary(saved)}
+        if not over:
+            for out in failed({"type": "error", "error": "lodestar stopped mid-answer",
+                               "detail": "the stream ended with no answer"}):
+                yield out
     except httpx.HTTPError as ex:
-        yield {"type": "error", "error": "lodestar stopped mid-answer", "detail": f"{type(ex).__name__}: {ex}"}
+        event = {"type": "error", "error": "lodestar stopped mid-answer", "detail": f"{type(ex).__name__}: {ex}"}
+        for out in ([event] if over else failed(event)):
+            yield out
     finally:
         await r.aclose()
 

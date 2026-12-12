@@ -110,7 +110,8 @@ def handover(history: list[dict[str, Any]], prompt: str, resumed: bool = False) 
     if resumed and all(m.get("stopped") for m in history):
         # Only its own answer, cut short: said plainly as that, not as
         # something another voice did (app.as_told has why it goes back).
-        lines = ["Your last answer in this chat was stopped by the person before it finished. The chat kept "
+        how = "cut off" if any(m["stopped"] == "failed" for m in history) else "stopped by the person"
+        lines = [f"Your last answer in this chat was {how} before it finished. The chat kept "
                  "what you had said, and your own record of that turn may be missing it. You had said:", ""]
         lines += [m.get("content") or "(nothing yet)" for m in history]
         return "\n".join(lines + ["", "Now:", "", prompt])
@@ -686,6 +687,10 @@ class ClaudeTurn:
         # turn can end on. The stream's uuids are the transcript's own
         # (measured 24 Nov 2026).
         self.safe_uuid: Optional[str] = None
+        # The CLI ended the turn itself (its `result` line), with an answer or
+        # an error - so its transcript holds all of it. False: it died, or was
+        # stopped, and may have lost some.
+        self.ended = False
         self.tools: list[str] = []
         # Under the fold: [{"kind": "thinking", "text"} | {"kind": "tool", "id",
         # "tool", "summary", "ok"?, "result"?} | {"kind": "asked", ...}]
@@ -803,7 +808,10 @@ def _digest(ev: dict[str, Any], turn: ClaudeTurn, blocks: dict[Any, dict[str, An
         blocks_in = [c.get("type") for c in content if isinstance(c, dict)] if isinstance(content, list) else []
         if kind == "user" and "tool_result" in blocks_in:
             turn.safe_uuid = ev["uuid"]
-        elif kind == "assistant" and "tool_use" not in blocks_in:
+        # ...and not the CLI's own line saying the turn failed (a limit, an
+        # API error): that is not an answer to branch from.
+        elif (kind == "assistant" and "tool_use" not in blocks_in
+              and (ev.get("message") or {}).get("model") != "<synthetic>"):
             turn.safe_uuid = ev["uuid"]
     if kind == "system" and ev.get("subtype") == "init":
         turn.model = ev.get("model")
@@ -879,6 +887,7 @@ def _digest(ev: dict[str, Any], turn: ClaudeTurn, blocks: dict[Any, dict[str, An
             step["result"] = _result_text(c.get("content")).strip()[:MAX_RESULT]
             yield {"type": "tool_result", "id": step["id"], "ok": step["ok"], "preview": step["result"]}
     elif kind == "result":
+        turn.ended = True
         if ev.get("is_error") or ev.get("subtype") != "success":
             errors = ev.get("errors") or []
             yield {"type": "error", "error": "claude did not finish the answer",

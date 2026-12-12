@@ -144,24 +144,26 @@ def test_the_non_streaming_route_answers_too(make_client, runs):
 
 # ── When it goes wrong ────────────────────────────────────────────────────
 
-def test_a_failed_turn_says_why_and_leaves_nothing_behind(make_client, runs, monkeypatch):
+def test_a_failed_turn_says_why_and_its_conversation_is_let_go(make_client, runs, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE", "fail")
     client = make_client(config())
     sid = client.post("/api/sessions", json={"folder": "den"}).json()["id"]
 
     events = stream(client, {"session": sid, "prompt": "hi"})
 
-    assert [e["type"] for e in events] == ["error"]
-    assert "No conversation found" in events[0]["detail"]
+    assert [e["type"] for e in events] == ["error", "saved"]
+    assert "No conversation found" in events[0]["detail"] and events[0]["kept"] is True
     s = client.get(f"/api/sessions/{sid}").json()
-    assert s["messages"] == [] and "claude" not in s     # the next turn starts fresh
+    assert [m["content"] for m in s["messages"]] == ["hi", ""], "what was asked is kept (test_failed_turns)"
+    assert "claude" not in s     # the next turn starts fresh
 
 
 def test_a_cli_that_dies_is_an_error_with_its_stderr(make_client, runs, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE", "die")
     client = make_client(config())
     sid = client.post("/api/sessions", json={"folder": "den"}).json()["id"]
-    (event,) = stream(client, {"session": sid, "prompt": "hi"})
+    event, saved = stream(client, {"session": sid, "prompt": "hi"})
+    assert saved["type"] == "saved"
     assert event["error"] == "claude stopped before answering"
     assert "the fake fell over" in event["detail"]
 
