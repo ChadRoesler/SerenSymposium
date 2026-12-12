@@ -48,7 +48,7 @@ seren-symposium --serve          # headless; open the URL yourself
 seren-symposium --port 7500
 ```
 
-Defaults to **http://127.0.0.1:7426**. `--serve` is the headless path, not a fallback — it's what CI exercises and what a display-less Jetson runs. The native window is an extra on purpose: `pywebview` wraps the OS webview instead of shipping Chromium, ~10 MB rather than Electron's 150 MB+.
+Defaults to **<http://127.0.0.1:7426>**. `--serve` is the headless path, not a fallback — it's what CI exercises and what a display-less Jetson runs. The native window is an extra on purpose: `pywebview` wraps the OS webview instead of shipping Chromium, ~10 MB rather than Electron's 150 MB+.
 
 Configuration is optional and assumes the whole stack on localhost. See [`SerenSymposium/README.md`](SerenSymposium/README.md) for the full config reference, the API table and the port map, or copy [`seren-symposium.yaml.sample`](seren-symposium.yaml.sample) and edit.
 
