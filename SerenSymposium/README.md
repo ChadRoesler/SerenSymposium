@@ -46,7 +46,7 @@ A session opened in `seren stack` already knows what it is about — it inherits
 Four layers, split by *how often you touch a thing* rather than by what it is:
 
 | Layer | Holds | Where you change it |
-|---|---|---|
+| --- | --- | --- |
 | per-install | lodestar url, ui port, confirm_destructive | `seren-symposium.yaml` |
 | per-folder | voice, system prompt, model, temperature, max tokens, repeat penalty, memory tags | folder preset |
 | per-session | overrides of the above | the session's **settings** (⚙ in its title bar, a new chat's too: set before the first message, they go with it) |
@@ -69,7 +69,7 @@ Only a turn that came back is written. A failed one is shown in red, its prompt 
 Every message carries its own tools — the ones the design drew, plus the two an edit is really for:
 
 | On | Tool | Does |
-|---|---|---|
+| --- | --- | --- |
 | your message | **edit** | goes back to just before it, and puts its words and files back in the composer to change and send again |
 | the last answer | **retry** | asks again |
 | an earlier answer | **rewind** | keeps the chat up to here; what came after goes |
@@ -87,7 +87,7 @@ Answers stream as they're written. When the model reaches for a tool you see `ca
 Every chat has a **voice**, layered like any other setting (the chat's, else its project's, else `lodestar`):
 
 | Voice | Who answers | How |
-|---|---|---|
+| --- | --- | --- |
 | `lodestar` | a local model | the chat goes to Lodestar, which routes it to a node — as above |
 | `claude` | Claude | the `claude` CLI on this machine, with its own login, MCP servers and hooks |
 
@@ -293,7 +293,7 @@ Token resolution goes through `seren_meninges.resolve_token` (inline / keyring /
 Three of these reach Lodestar; the session and screen routes touch only this machine. Nothing reaches a leaf service. (The one other outbound call is the image fetch above, made when an answer comes back — not a route.)
 
 | Method | Path | What |
-|---|---|---|
+| --- | --- | --- |
 | GET | `/` | the shell — Chat, Settings, Backend |
 | GET | `/api/config` | what the UI needs to draw itself: viewers, folders, version, updates. **No secrets.** |
 | POST | `/api/chat` | proxied to Lodestar `/api/v1/chat`, bearer injected |
@@ -339,7 +339,7 @@ A chat body with `"session": id` takes its thread and settings from that session
 **"Reachable" is not "usable", and the difference is the whole point.** Lodestar's `/health` is public — it answers `200` for a client whose bearer is wrong, missing, or meant for another machine. Probing only that gives you a green dot on an app where *every message returns 401*, which is the most confusing state this client can be in. So the second probe is `/api/v1/chat/health`, which sits behind the token **and** knows whether a node is actually serving llama:
 
 | `status` | Dot | Means | Go fix |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `ok` | green | ready; the detail names the node | — |
 | `no_inference` | amber | authenticated, but no node is serving llama | start llama on a node |
 | `unauthorized` | red | Lodestar rejected our token | `lodestar.bearer_token` in your yaml |
@@ -354,7 +354,7 @@ A down Lodestar gets you a **502**, never a 500. The app is fine; the head is no
 ## Where it sits
 
 | Service | Port |
-|---|---|
+| --- | --- |
 | SerenLodestar (cluster head) | 6361 |
 | SerenMemory | 7420 |
 | SerenMargin | 7421 |

@@ -57,7 +57,7 @@ Configuration is optional and assumes the whole stack on localhost. See [`SerenS
 ## Where it sits
 
 | Service | Port |
-|---|---|
+| --- | --- |
 | SerenLodestar (cluster head) | 6361 |
 | SerenMemory | 7420 |
 | SerenLoci | 7422 |
